@@ -4,6 +4,7 @@ from src.edurag_x.rag.evidence_verifier import EvidenceVerifier
 
 
 class RAGPipeline:
+    """Coordinates retrieval, evidence filtering and answer generation."""
 
     def __init__(
         self,
@@ -13,19 +14,27 @@ class RAGPipeline:
         evidence_verifier=None,
         evidence_relevance_filter=None
     ):
+        if retriever is None:
+            raise ValueError("retriever cannot be None.")
 
         self.retriever = retriever
 
         self.answer_generator = (
-            answer_generator or GroundedAnswerGenerator()
+            answer_generator
+            if answer_generator is not None
+            else GroundedAnswerGenerator()
         )
 
         self.citation_validator = (
-            citation_validator or CitationValidator()
+            citation_validator
+            if citation_validator is not None
+            else CitationValidator()
         )
 
         self.evidence_verifier = (
-            evidence_verifier or EvidenceVerifier()
+            evidence_verifier
+            if evidence_verifier is not None
+            else EvidenceVerifier()
         )
 
         self.evidence_relevance_filter = evidence_relevance_filter
@@ -36,24 +45,18 @@ class RAGPipeline:
         top_k=5,
         min_similarity=None
     ):
-
-        if not question or not question.strip():
+        if not isinstance(question, str) or not question.strip():
             raise ValueError("Question cannot be empty.")
 
-        retrieval_options = {
-            "top_k": top_k
-        }
+        retrieval_options = {"top_k": top_k}
 
         if min_similarity is not None:
             retrieval_options["min_similarity"] = min_similarity
 
         query_embedding = None
 
-        # Generate query embedding once when relevance filtering is enabled.
         if self.evidence_relevance_filter is not None:
-
             query_embedding = self.retriever.embed_query(question)
-
             retrieval_options["query_embedding"] = query_embedding
 
         retrieved_chunks = self.retriever.retrieve(
@@ -61,19 +64,15 @@ class RAGPipeline:
             **retrieval_options
         )
 
-        # Keep original retrieved candidates separate from filtered evidence.
         evidence_chunks = retrieved_chunks
 
         if self.evidence_relevance_filter is not None:
-
             evidence_chunks = self.evidence_relevance_filter.filter(
                 query_embedding,
                 retrieved_chunks
             )
 
-            # Abstain when no sufficiently relevant evidence is available.
             if not evidence_chunks:
-
                 return {
                     "question": question,
                     "status": "INSUFFICIENT_EVIDENCE",
@@ -90,14 +89,12 @@ class RAGPipeline:
                 }
 
         try:
-
             answer = self.answer_generator.generate_answer(
                 question,
                 evidence_chunks
             )
 
         except RuntimeError as error:
-
             result = {
                 "question": question,
                 "status": "ANSWER_GENERATION_FAILED",
