@@ -21,23 +21,30 @@ class VectorStore:
         if len(chunks) != len(embeddings):
             raise ValueError("Number of chunks and embeddings must match.")
 
+        if not all(isinstance(chunk, dict) for chunk in chunks):
+            raise ValueError("Every document must be a dictionary.")
+
         vectors = np.asarray(embeddings, dtype=np.float32)
 
-        if vectors.ndim != 2:
-            raise ValueError("Embeddings must be a 2D array.")
+        if vectors.ndim != 2 or vectors.shape[1] == 0:
+            raise ValueError("Embeddings must be a valid 2D array.")
 
         if not np.isfinite(vectors).all():
             raise ValueError("Embeddings contain invalid numerical values.")
 
+        vector_norms = np.linalg.norm(vectors, axis=1)
+
+        if np.any(vector_norms == 0):
+            raise ValueError("Embeddings cannot contain a zero vector.")
+
         if self.index is None:
-
             self.dimension = vectors.shape[1]
-
             self.index = faiss.IndexFlatIP(self.dimension)
 
         elif vectors.shape[1] != self.dimension:
-
             raise ValueError("Embedding dimensions do not match.")
+
+        vectors = vectors.copy()
 
         faiss.normalize_L2(vectors)
 
@@ -52,6 +59,9 @@ class VectorStore:
         if self.index is None or self.index.ntotal == 0:
             raise ValueError("Vector store is empty.")
 
+        if isinstance(top_k, bool) or not isinstance(top_k, int):
+            raise ValueError("top_k must be a positive integer.")
+
         if top_k <= 0:
             raise ValueError("top_k must be greater than zero.")
 
@@ -60,11 +70,16 @@ class VectorStore:
             dtype=np.float32
         )
 
-        if query_vector.shape[1] != self.dimension:
+        if query_vector.ndim != 2 or query_vector.shape[1] != self.dimension:
             raise ValueError("Query embedding dimension mismatch.")
 
         if not np.isfinite(query_vector).all():
             raise ValueError("Query embedding contains invalid values.")
+
+        query_norm = np.linalg.norm(query_vector)
+
+        if query_norm == 0:
+            raise ValueError("Query embedding cannot be a zero vector.")
 
         faiss.normalize_L2(query_vector)
 
@@ -132,9 +147,7 @@ class VectorStore:
 
             matching_indices = []
 
-            for index_position, stored_document in enumerate(
-                self.documents
-            ):
+            for index_position, stored_document in enumerate(self.documents):
 
                 stored_key = (
                     stored_document.get("source"),
@@ -147,9 +160,7 @@ class VectorStore:
                     matching_indices.append(index_position)
 
             if not matching_indices:
-                raise ValueError(
-                    "Document not found in vector store."
-                )
+                raise ValueError("Document not found in vector store.")
 
             best_score = None
 
@@ -157,9 +168,7 @@ class VectorStore:
 
                 stored_vector = self.index.reconstruct(index_position)
 
-                score = float(
-                    np.dot(query_vector, stored_vector)
-                )
+                score = float(np.dot(query_vector, stored_vector))
 
                 if best_score is None or score > best_score:
                     best_score = score
@@ -189,6 +198,7 @@ class VectorStore:
         faiss.write_index(self.index, str(index_path))
 
         with open(documents_path, "w", encoding="utf-8") as file:
+
             json.dump(
                 self.documents,
                 file,
@@ -212,16 +222,32 @@ class VectorStore:
         if not documents_path.exists():
             raise FileNotFoundError("Documents metadata file not found.")
 
-        index = faiss.read_index(str(index_path))
+        try:
+            index = faiss.read_index(str(index_path))
+        except Exception as error:
+            raise ValueError("Invalid FAISS index file.") from error
 
-        with open(documents_path, "r", encoding="utf-8") as file:
-            documents = json.load(file)
+        try:
+            with open(documents_path, "r", encoding="utf-8") as file:
+                documents = json.load(file)
+
+        except (json.JSONDecodeError, UnicodeDecodeError) as error:
+            raise ValueError("Invalid documents JSON file.") from error
 
         if not isinstance(documents, list):
             raise ValueError("Invalid documents metadata format.")
 
+        if not all(isinstance(document, dict) for document in documents):
+            raise ValueError("Every document metadata entry must be a dictionary.")
+
+        if index.d <= 0:
+            raise ValueError("Invalid FAISS index dimension.")
+
         if index.ntotal != len(documents):
             raise ValueError("Vector and document counts do not match.")
+
+        if index.ntotal == 0:
+            raise ValueError("Loaded vector store is empty.")
 
         store = cls()
 

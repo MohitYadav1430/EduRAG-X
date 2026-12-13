@@ -1,4 +1,4 @@
-﻿import math
+import math
 
 from src.edurag_x.llm.embedding_engine import EmbeddingEngine
 
@@ -40,7 +40,10 @@ class Retriever:
 
         if min_similarity is not None:
 
-            if not isinstance(min_similarity, (int, float)):
+            if (
+    isinstance(min_similarity, bool)
+    or not isinstance(min_similarity, (int, float))
+):
                 raise ValueError("min_similarity must be a number.")
 
             if not math.isfinite(min_similarity):

@@ -1,4 +1,7 @@
 ﻿import pytest
+import numpy as np
+import faiss
+import json
 
 from src.edurag_x.rag.vector_store import VectorStore
 
@@ -21,7 +24,6 @@ def sample_embeddings():
 
 def test_documents_are_stored():
     store = VectorStore()
-
     total = store.add_documents(sample_chunks(), sample_embeddings())
 
     assert total == 3
@@ -30,7 +32,6 @@ def test_documents_are_stored():
 
 def test_total_vectors_count():
     store = VectorStore()
-
     store.add_documents(sample_chunks(), sample_embeddings())
 
     assert store.total_vectors() == 3
@@ -161,3 +162,90 @@ def test_score_documents_rejects_zero_query_vector():
             [0.0, 0.0, 0.0],
             [sample_chunks()[0]]
         )
+
+
+def test_add_documents_rejects_zero_embedding():
+    store = VectorStore()
+
+    with pytest.raises(ValueError, match="zero vector"):
+        store.add_documents(
+            [sample_chunks()[0]],
+            [[0.0, 0.0, 0.0]]
+        )
+
+
+def test_search_rejects_zero_query_vector():
+    store = VectorStore()
+    store.add_documents(sample_chunks(), sample_embeddings())
+
+    with pytest.raises(ValueError, match="zero vector"):
+        store.search([0.0, 0.0, 0.0])
+
+
+def test_vector_store_save_rejects_empty_store(tmp_path):
+    store = VectorStore()
+
+    with pytest.raises(ValueError, match="empty"):
+        store.save(tmp_path)
+
+
+def test_vector_store_load_rejects_invalid_json(tmp_path):
+    index = faiss.IndexFlatIP(3)
+    index.add(np.array([[1.0, 0.0, 0.0]], dtype=np.float32))
+
+    faiss.write_index(index, str(tmp_path / "index.faiss"))
+
+    (tmp_path / "documents.json").write_text(
+        "{invalid json",
+        encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError):
+        VectorStore.load(tmp_path)
+
+
+def test_vector_store_load_rejects_count_mismatch(tmp_path):
+    index = faiss.IndexFlatIP(3)
+    index.add(np.array([[1.0, 0.0, 0.0]], dtype=np.float32))
+
+    faiss.write_index(index, str(tmp_path / "index.faiss"))
+
+    with open(tmp_path / "documents.json", "w", encoding="utf-8") as file:
+        json.dump([], file)
+
+    with pytest.raises(ValueError, match="counts"):
+        VectorStore.load(tmp_path)
+
+
+def test_vector_store_load_rejects_non_dict_documents(tmp_path):
+    index = faiss.IndexFlatIP(3)
+    index.add(np.array([[1.0, 0.0, 0.0]], dtype=np.float32))
+
+    faiss.write_index(index, str(tmp_path / "index.faiss"))
+
+    with open(tmp_path / "documents.json", "w", encoding="utf-8") as file:
+        json.dump(["invalid document"], file)
+
+    with pytest.raises(ValueError, match="document"):
+        VectorStore.load(tmp_path)
+
+
+def test_save_load_preserves_search_results(tmp_path):
+    original_store = VectorStore()
+    original_store.add_documents(sample_chunks(), sample_embeddings())
+
+    original_results = original_store.search(
+        [1.0, 0.0, 0.0],
+        top_k=3
+    )
+
+    original_store.save(tmp_path)
+
+    loaded_store = VectorStore.load(tmp_path)
+
+    loaded_results = loaded_store.search(
+        [1.0, 0.0, 0.0],
+        top_k=3
+    )
+
+    assert original_results == loaded_results

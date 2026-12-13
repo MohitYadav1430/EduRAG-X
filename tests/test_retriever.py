@@ -1,4 +1,4 @@
-﻿from unittest.mock import Mock
+from unittest.mock import Mock
 import pytest
 
 from src.edurag_x.rag.retriever import Retriever
@@ -108,7 +108,7 @@ def test_minimum_similarity_none_preserves_all_results():
     assert results == expected_results
 
 
-@pytest.mark.parametrize("threshold", [-1.1, 1.1, float("nan"), float("inf")])
+@pytest.mark.parametrize("threshold", [-1.1, 1.1, float("nan"), float("inf"), True, False])
 def test_invalid_similarity_threshold_is_rejected(threshold):
 
     retriever = Retriever(Mock(), Mock())
