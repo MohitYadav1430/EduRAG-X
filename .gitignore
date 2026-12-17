@@ -17,3 +17,11 @@ data/sample_documents/sample.pdf
 
 # Local project structure dump
 project_structure.txt
+
+# Timestamped backup files and backup directory
+*.backup_*
+backups/
+
+# Temporary review bundles
+rag_core_bundle.txt
+review_bundle.txt

@@ -1,4 +1,4 @@
-﻿import streamlit as st
+import streamlit as st
 from pathlib import Path
 
 from src.edurag_x.ingestion.document_pipeline import (
@@ -15,6 +15,9 @@ from src.edurag_x.ingestion.processing_history import ProcessingHistory
 from src.edurag_x.storage.storage_manager import StorageManager
 
 # --------------------------------------------------
+from src.edurag_x.learner.adaptive_learning_ui import render_adaptive_learning_ui
+from src.edurag_x.learner.topic_matcher import find_best_topic_match
+
 # PAGE CONFIGURATION
 # --------------------------------------------------
 
@@ -153,6 +156,38 @@ except Exception as error:
     st.error(f"Backend initialization failed: {error}")
 
     st.stop()
+
+def get_rag_pipeline():
+    """Return the shared RAG pipeline, initializing it when needed."""
+
+    if st.session_state.rag_pipeline is not None:
+        return st.session_state.rag_pipeline
+
+    vector_store = ingestion_pipeline.vector_store
+
+    if vector_store.total_vectors() == 0:
+        return None
+
+    semantic_retriever = Retriever(vector_store=vector_store)
+    keyword_retriever = KeywordRetriever(vector_store=vector_store)
+
+    hybrid_retriever = HybridRetriever(
+        semantic_retriever=semantic_retriever,
+        keyword_retriever=keyword_retriever,
+        rrf_k=60
+    )
+
+    evidence_relevance_filter = EvidenceRelevanceFilter(
+        vector_store=vector_store,
+        min_relevance=0.60
+    )
+
+    st.session_state.rag_pipeline = RAGPipeline(
+        retriever=hybrid_retriever,
+        evidence_relevance_filter=evidence_relevance_filter
+    )
+
+    return st.session_state.rag_pipeline
 
 # --------------------------------------------------
 # MAIN LAYOUT
@@ -514,45 +549,55 @@ with right_column:
 
             try:
 
-                if st.session_state.rag_pipeline is None:
-
-                    vector_store = ingestion_pipeline.vector_store
-
-                    semantic_retriever = Retriever(
-                        vector_store=vector_store
-                    )
-
-                    keyword_retriever = KeywordRetriever(
-                        vector_store=vector_store
-                    )
-
-                    hybrid_retriever = HybridRetriever(
-                        semantic_retriever=semantic_retriever,
-                        keyword_retriever=keyword_retriever,
-                        rrf_k=60
-                    )
-
-                    evidence_relevance_filter = EvidenceRelevanceFilter(
-                        vector_store=vector_store,
-                        min_relevance=0.60
-                    )
-
-                    st.session_state.rag_pipeline = RAGPipeline(
-                        retriever=hybrid_retriever,
-                        evidence_relevance_filter=evidence_relevance_filter
-                    )
+                get_rag_pipeline()
 
                 with st.spinner(
                     "Searching documents and generating answer..."
                 ):
 
-                    result = (
-                        st.session_state.rag_pipeline.answer_question(
-                            question,
-                            top_k=5,
-                            min_similarity=min_similarity
-                        )
+                    # ------------------------------------------
+                    # ADAPTIVE LEARNER CONTEXT
+                    # ------------------------------------------
+
+                    learner_context = None
+                    learner_profile = st.session_state.get(
+                        "adaptive_profile"
                     )
+
+                    if learner_profile is not None:
+
+                        profile_data = learner_profile.get_full_profile()
+                        topic_profiles = profile_data.get("topics", {})
+
+                        learner_context = find_best_topic_match(
+                            question,
+                            topic_profiles
+                        )
+
+                    # ------------------------------------------
+                    # GENERATE ADAPTIVE OR STANDARD RAG ANSWER
+                    # ------------------------------------------
+
+                    if learner_context is not None:
+
+                        result = (
+                            st.session_state.rag_pipeline.answer_question(
+                                question,
+                                top_k=5,
+                                min_similarity=min_similarity,
+                                learner_context=learner_context
+                            )
+                        )
+
+                    else:
+
+                        result = (
+                            st.session_state.rag_pipeline.answer_question(
+                                question,
+                                top_k=5,
+                                min_similarity=min_similarity
+                            )
+                        )
 
                 st.session_state.answer_result = result
 
@@ -924,6 +969,15 @@ if result:
 
 
 # --------------------------------------------------
+# --------------------------------------------------
+# ADAPTIVE LEARNING DASHBOARD
+# --------------------------------------------------
+
+st.divider()
+
+render_adaptive_learning_ui(get_rag_pipeline())
+
+
 # FOOTER
 # --------------------------------------------------
 
